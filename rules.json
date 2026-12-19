@@ -9,9 +9,20 @@
       }
     },
     "condition": {
-      "regexFilter": "^https://(www\\.)?youtube\\.com/?$",
+      "regexFilter": "^https://(www\\.)?youtube\\.com/?(?:\\?.*)?$",
       "resourceTypes": ["main_frame"],
       "excludedInitiatorDomains": ["youtube.com"]
+    }
+  },
+  {
+    "id": 2,
+    "priority": 2,
+    "action": {
+      "type": "allow"
+    },
+    "condition": {
+      "regexFilter": "^https://(www\\.)?youtube\\.com/?\\?(?:[^#]*&)?sp_bypass=1(?:&|$)",
+      "resourceTypes": ["main_frame"]
     }
   }
 ]

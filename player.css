@@ -1,0 +1,83 @@
+.sp-pip-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: top;
+  color: inherit;
+  opacity: 0.9;
+  transition: opacity 0.15s ease;
+}
+
+.sp-pip-button:hover:not(:disabled),
+.sp-pip-button:focus-visible:not(:disabled) {
+  opacity: 1;
+}
+
+.sp-pip-button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.sp-pip-button svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.sp-pip-button[aria-pressed='true'] {
+  opacity: 1;
+}
+
+.sp-pip-button[aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.sp-pip-button[data-tooltip]:not([data-tooltip=''])::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 0;
+  transform: translateY(2px);
+  padding: 5px 9px;
+  border-radius: 4px;
+  background: rgba(28, 28, 28, 0.92);
+  color: #ffffff;
+  font-family: Roboto, Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+  z-index: 60;
+}
+
+.sp-pip-button[data-tooltip]:not([data-tooltip='']):hover::after,
+.sp-pip-button[data-tooltip]:not([data-tooltip='']):focus-visible::after {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Optional Shorts filter scoped strictly to the Subscriptions feed */
+html[data-sp-hide-shorts='true'] ytd-browse[page-subtype='subscriptions'] ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts]),
+html[data-sp-hide-shorts='true'] ytd-browse[page-subtype='subscriptions'] ytd-rich-section-renderer:has(ytd-reel-shelf-renderer),
+html[data-sp-hide-shorts='true'] ytd-browse[page-subtype='subscriptions'] ytd-rich-section-renderer:has(grid-shelf-view-model a[href^='/shorts/']),
+html[data-sp-hide-shorts='true'] ytd-browse[page-subtype='subscriptions'] ytd-item-section-renderer:has(ytd-reel-shelf-renderer),
+html[data-sp-hide-shorts='true'] ytd-browse[page-subtype='subscriptions'] ytd-reel-shelf-renderer,
+html[data-sp-hide-shorts='true'] ytd-browse[page-subtype='subscriptions'] ytd-rich-item-renderer:has(a[href^='/shorts/']),
+html[data-sp-hide-shorts='true'] ytd-browse[page-subtype='subscriptions'] ytd-grid-video-renderer:has(a[href^='/shorts/']),
+html[data-sp-hide-shorts='true'] ytd-browse[page-subtype='subscriptions'] ytd-video-renderer:has(a[href^='/shorts/']) {
+  display: none !important;
+}

@@ -1,0 +1,11 @@
+# Chrome unpacked extension generated metadata
+_metadata/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+
+# Node / packaging artifacts
+node_modules/
+dist/
+*.zip
