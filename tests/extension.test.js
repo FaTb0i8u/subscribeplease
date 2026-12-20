@@ -448,6 +448,9 @@ function createMockDomEnv(initialPath = '/watch', initialSearch = '?v=abc123') {
     removeEventListener: (type, fn) => {
       winListeners.get(type)?.delete(fn);
     },
+    dispatch: (type, event = {}) => {
+      for (const fn of winListeners.get(type) || []) fn(event);
+    },
     requestAnimationFrame: (fn) => {
       fn();
       return 1;
@@ -876,6 +879,95 @@ test('player.js inserts PiP button safely when fullscreen button is nested insid
   const btn = controller.getButton();
   assert.equal(btn.parentElement, rightControlsInner);
   assert.equal(btn.nextElementSibling, env.fullscreenBtn);
+
+  controller.destroy();
+});
+
+test('player.js closes PiP and preserves playback when returning to the original tab or refocusing after auto-PiP', async () => {
+  const env = createMockDomEnv('/watch', '?v=return-tab');
+  let playCount = 0;
+  env.video.play = async () => {
+    playCount += 1;
+    env.video.paused = false;
+  };
+
+  // Simulate a browser/player that pauses during exitPictureInPicture
+  const originalExit = env.doc.exitPictureInPicture;
+  env.doc.exitPictureInPicture = async () => {
+    env.video.paused = true;
+    await originalExit();
+  };
+
+  const controller = Player.createPlayerController({
+    document: env.doc,
+    window: env.win,
+    navigator: env.nav,
+    chrome: null,
+    Settings,
+  });
+
+  await controller.init();
+
+  // 1. Auto-PiP on hidden tab, then return to original tab -> closes PiP & continues playing
+  env.doc.visibilityState = 'hidden';
+  env.nav.userActivation = { isActive: true };
+  env.doc.dispatch('visibilitychange');
+  await Promise.resolve();
+  assert.equal(env.doc.pictureInPictureElement, env.video);
+
+  env.doc.visibilityState = 'visible';
+  env.doc.dispatch('visibilitychange');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(env.doc.pictureInPictureElement, null, 'PiP should close when returning to original tab');
+  assert.equal(env.video.paused, false, 'Video should continue playing after PiP closes');
+  assert.equal(playCount, 1);
+
+  // 2. Paused video in PiP stays paused when returning to original tab
+  await controller.openMiniPlayer();
+  env.video.paused = true;
+  env.doc.visibilityState = 'visible';
+  env.doc.dispatch('visibilitychange');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(env.doc.pictureInPictureElement, null);
+  assert.equal(env.video.paused, true, 'Paused video must remain paused on tab return');
+  assert.equal(playCount, 1);
+
+  // 3. Window focus closes PiP when opened automatically (e.g. split-screen), but keeps manual PiP open
+  env.video.paused = false;
+  await controller.openMiniPlayer({ auto: false });
+  env.doc.visibilityState = 'visible';
+  env.win.dispatch('focus');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(env.doc.pictureInPictureElement, env.video, 'Manual PiP without tab switch stays open on focus');
+  await controller.closeMiniPlayer();
+
+  env.doc.hasFocus = () => false;
+  env.mediaSessionHandlers.get('enterpictureinpicture')();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(env.doc.pictureInPictureElement, env.video);
+
+  env.doc.hasFocus = () => true;
+  env.win.dispatch('focus');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(env.doc.pictureInPictureElement, null, 'Auto-PiP should close when window regains focus');
+
+  // 4. Rapid tab-switch race: returning to visible while requestPictureInPicture is still in flight
+  let resolveSlowPip;
+  env.video.requestPictureInPicture = () =>
+    new Promise((resolve) => {
+      resolveSlowPip = () => {
+        env.doc.pictureInPictureElement = env.video;
+        resolve();
+      };
+    });
+
+  env.doc.visibilityState = 'hidden';
+  env.doc.dispatch('visibilitychange');
+  env.doc.visibilityState = 'visible';
+  env.doc.dispatch('visibilitychange');
+  resolveSlowPip();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(env.doc.pictureInPictureElement, null, 'In-flight PiP request must exit once tab is visible again');
 
   controller.destroy();
 });

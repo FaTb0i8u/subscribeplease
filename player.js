@@ -22,7 +22,6 @@
     'canplay',
     'emptied',
     'enterpictureinpicture',
-    'leavepictureinpicture',
   ];
   const AUTO_PIP_EVENTS = [
     'play',
@@ -125,6 +124,8 @@
     let videoContainerObserver = null;
     let waitingForPlayer = null;
     let toggling = false;
+    let exitPipOnReady = false;
+    let openedAutomatically = false;
     let syncScheduled = false;
     let lastIconActive = null;
     let autoPipRegistered = false;
@@ -238,7 +239,7 @@
             !video.paused &&
             !video.ended
           ) {
-            void openMiniPlayer();
+            void openMiniPlayer({ auto: true });
           }
         });
         autoPipRegistered = true;
@@ -257,14 +258,27 @@
       }, 300);
     }
 
+    function handleLeavePiP() {
+      openedAutomatically = false;
+      updateButton();
+    }
+
     function handleVisibilityChange() {
-      if (!isVideoPage(win.location.pathname) || !doc.pictureInPictureEnabled) return;
+      if (!doc.pictureInPictureEnabled) return;
 
       if (doc.visibilityState === 'visible') {
-        registerAutoPiP();
+        if (isVideoPage(win.location.pathname)) {
+          registerAutoPiP();
+        }
+        if (toggling) {
+          exitPipOnReady = true;
+        } else if (doc.pictureInPictureElement) {
+          void closeMiniPlayer({ preservePlayback: true });
+        }
         return;
       }
 
+      if (!isVideoPage(win.location.pathname)) return;
       if (doc.visibilityState !== 'hidden' || !settings.autoPipEnabled) return;
       if (doc.pictureInPictureElement) return;
 
@@ -273,7 +287,21 @@
 
       // Best-effort assist when transient user activation is still active (e.g. recent click before tab switch)
       if (nav?.userActivation?.isActive) {
-        void openMiniPlayer();
+        void openMiniPlayer({ auto: true });
+      }
+    }
+
+    function handleWindowFocus() {
+      if (!doc.pictureInPictureEnabled) return;
+      if (doc.visibilityState !== 'visible') return;
+      if (isVideoPage(win.location.pathname)) {
+        registerAutoPiP();
+      }
+      if (!openedAutomatically) return;
+      if (toggling) {
+        exitPipOnReady = true;
+      } else if (doc.pictureInPictureElement) {
+        void closeMiniPlayer({ preservePlayback: true });
       }
     }
 
@@ -286,6 +314,7 @@
       for (const eventName of VIDEO_EVENTS) {
         watchedVideo.removeEventListener(eventName, updateButton);
       }
+      watchedVideo.removeEventListener('leavepictureinpicture', handleLeavePiP);
       watchedVideo = null;
     }
 
@@ -299,6 +328,7 @@
       for (const eventName of VIDEO_EVENTS) {
         video.addEventListener(eventName, updateButton);
       }
+      video.addEventListener('leavepictureinpicture', handleLeavePiP);
       registerAutoPiP();
     }
 
@@ -321,6 +351,8 @@
       disconnectObservers();
       detachVideoListeners();
       clearAutoPiP();
+      openedAutomatically = false;
+      exitPipOnReady = false;
     }
 
     function placeButton(controls) {
@@ -435,31 +467,54 @@
       }
     }
 
-    async function openMiniPlayer() {
+    async function openMiniPlayer({ auto = false } = {}) {
       const video = getActiveVideo();
       if (toggling || !canOpen(video) || doc.pictureInPictureElement === video) return;
 
       toggling = true;
+      exitPipOnReady = false;
       updateButton();
+      let shouldExitAfterOpen = false;
       try {
         await video.requestPictureInPicture();
+        openedAutomatically = Boolean(auto);
+        const tabFocused =
+          doc.visibilityState === 'visible' &&
+          typeof doc.hasFocus === 'function' &&
+          doc.hasFocus();
+        if (exitPipOnReady || (auto && tabFocused)) {
+          shouldExitAfterOpen = true;
+        }
       } catch (error) {
         console.warn('SubscribePlease: Could not open floating video window', error);
       } finally {
         toggling = false;
+        exitPipOnReady = false;
         updateButton();
+      }
+
+      if (shouldExitAfterOpen && doc.pictureInPictureElement) {
+        await closeMiniPlayer({ preservePlayback: true });
       }
     }
 
-    async function closeMiniPlayer() {
-      if (toggling || !doc.pictureInPictureElement) return;
+    async function closeMiniPlayer({ preservePlayback = true } = {}) {
+      const pipVideo = doc.pictureInPictureElement;
+      if (toggling || !pipVideo) return;
 
+      const wasPlaying = preservePlayback && !pipVideo.paused && !pipVideo.ended;
       toggling = true;
       updateButton();
       try {
         await doc.exitPictureInPicture();
+        openedAutomatically = false;
+        if (wasPlaying && pipVideo.paused && !pipVideo.ended && typeof pipVideo.play === 'function') {
+          await pipVideo.play().catch(() => {});
+        }
       } catch (error) {
-        console.warn('SubscribePlease: Could not return video to tab', error);
+        if (error?.name !== 'InvalidStateError') {
+          console.warn('SubscribePlease: Could not return video to tab', error);
+        }
       } finally {
         toggling = false;
         updateButton();
@@ -469,15 +524,15 @@
     async function toggleMiniPlayer() {
       const video = getActiveVideo();
       if (video && doc.pictureInPictureElement === video) {
-        await closeMiniPlayer();
+        await closeMiniPlayer({ preservePlayback: true });
       } else {
-        await openMiniPlayer();
+        await openMiniPlayer({ auto: false });
       }
     }
 
     function handleNavigateStart() {
       if (settings.exitPipOnNavigate && watchedVideo && doc.pictureInPictureElement === watchedVideo) {
-        void closeMiniPlayer();
+        void closeMiniPlayer({ preservePlayback: false });
       }
     }
 
@@ -564,6 +619,7 @@
       doc.addEventListener('yt-page-data-updated', syncButton);
       doc.addEventListener('visibilitychange', handleVisibilityChange);
       doc.addEventListener('keydown', handleKeydown);
+      win.addEventListener('focus', handleWindowFocus);
       win.addEventListener('popstate', syncButton);
       chromeApi?.storage?.onChanged?.addListener(handleStorageChange);
       chromeApi?.runtime?.onMessage?.addListener(handleRuntimeMessage);
@@ -583,6 +639,7 @@
       doc.removeEventListener('yt-page-data-updated', syncButton);
       doc.removeEventListener('visibilitychange', handleVisibilityChange);
       doc.removeEventListener('keydown', handleKeydown);
+      win.removeEventListener('focus', handleWindowFocus);
       win.removeEventListener('popstate', syncButton);
       chromeApi?.storage?.onChanged?.removeListener?.(handleStorageChange);
       chromeApi?.runtime?.onMessage?.removeListener?.(handleRuntimeMessage);
@@ -600,6 +657,7 @@
       handleKeydown,
       handleNavigateStart,
       handleVisibilityChange,
+      handleWindowFocus,
       handleRuntimeMessage,
       getButton: () => miniButton,
       getSettings: () => ({ ...settings }),
