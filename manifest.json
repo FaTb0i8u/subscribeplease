@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SubscribePlease",
   "description": "Skip YouTube's algorithmic homepage for your chosen feed and watch videos in a floating window.",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "permissions": [
     "declarativeNetRequest",
     "storage",

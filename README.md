@@ -48,7 +48,7 @@ Build clean release archives for Chrome and Firefox (excluding tests and develop
 npm run package
 ```
 
-Artifacts are written to `dist/` (`dist/subscribeplease-chrome-v1.3.0.zip` and `dist/subscribeplease-firefox-v1.3.0.zip`).
+Artifacts are written to `dist/` (`dist/subscribeplease-chrome-v1.3.1.zip` and `dist/subscribeplease-firefox-v1.3.1.zip`).
 
 ## Files
 
@@ -67,6 +67,10 @@ icons/               Square extension icons (16px, 32px, 48px, 128px)
 tests/               Automated unit, packaging, and manifest validation tests
 LICENSE              MIT License
 ```
+
+## Support
+
+For bug reports, questions, or feedback, contact [support@yutdimsum.com](mailto:support@yutdimsum.com).
 
 ## License
 

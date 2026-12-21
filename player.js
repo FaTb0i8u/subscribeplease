@@ -114,6 +114,8 @@
     const nav = env.navigator;
     const chromeApi = env.chrome || null;
     const Settings = env.Settings;
+    const returnExitDelayMs =
+      typeof env.returnExitDelayMs === 'number' ? env.returnExitDelayMs : 120;
 
     let settings = { ...Settings.DEFAULT_SETTINGS };
     let watchedVideo = null;
@@ -129,7 +131,12 @@
     let syncScheduled = false;
     let lastIconActive = null;
     let autoPipRegistered = false;
+    let autoPipPermissionState = 'unknown';
     let autoPipRefreshTimer = null;
+    let returnExitTimer = null;
+    let returnExitPending = false;
+    let repaintPending = false;
+    let destroyed = false;
 
     const miniButton = doc.createElement('button');
     miniButton.type = 'button';
@@ -210,6 +217,88 @@
       }
     }
 
+    function cancelPendingReturnExit() {
+      returnExitPending = false;
+      if (returnExitTimer) {
+        clearTimeout(returnExitTimer);
+        returnExitTimer = null;
+      }
+    }
+
+    function nudgeVideoRepaint(video) {
+      if (!video || !video.style || repaintPending) return;
+      repaintPending = true;
+      scheduleFrame(() => {
+        if (destroyed || !video.isConnected || doc.pictureInPictureElement === video) {
+          repaintPending = false;
+          return;
+        }
+        const prevTransform = video.style.transform || '';
+        video.style.transform = prevTransform ? `${prevTransform} translateZ(0)` : 'translateZ(0)';
+        void video.offsetHeight;
+        scheduleFrame(() => {
+          if (video.style) {
+            video.style.transform = prevTransform;
+          }
+          repaintPending = false;
+        });
+      });
+    }
+
+    async function refreshAutoPipPermission() {
+      if (!nav?.permissions || typeof nav.permissions.query !== 'function') {
+        autoPipPermissionState = 'unsupported';
+        return autoPipPermissionState;
+      }
+      try {
+        const status = await nav.permissions.query({ name: 'automatic-picture-in-picture' });
+        if (status && typeof status.state === 'string') {
+          autoPipPermissionState = status.state;
+          status.onchange = () => {
+            if (typeof status.state === 'string') {
+              autoPipPermissionState = status.state;
+            }
+          };
+        }
+      } catch {
+        autoPipPermissionState = 'unsupported';
+      }
+      return autoPipPermissionState;
+    }
+
+    function scheduleExitOnReturn() {
+      if (destroyed || returnExitPending) return;
+      returnExitPending = true;
+
+      // Wait for two visible frames plus a short settle delay so Chromium finishes
+      // re-attaching the tab's compositor surface and any native Auto-PiP close completes first.
+      scheduleFrame(() => {
+        if (destroyed || !returnExitPending || doc.visibilityState !== 'visible') {
+          cancelPendingReturnExit();
+          return;
+        }
+        scheduleFrame(() => {
+          if (destroyed || !returnExitPending || doc.visibilityState !== 'visible') {
+            cancelPendingReturnExit();
+            return;
+          }
+          returnExitTimer = setTimeout(() => {
+            returnExitTimer = null;
+            returnExitPending = false;
+            if (destroyed || doc.visibilityState !== 'visible') return;
+            if (toggling) {
+              exitPipOnReady = true;
+            } else if (doc.pictureInPictureElement) {
+              void closeMiniPlayer({ preservePlayback: true });
+            } else {
+              const video = getActiveVideo() || watchedVideo;
+              if (video) nudgeVideoRepaint(video);
+            }
+          }, returnExitDelayMs);
+        });
+      });
+    }
+
     function clearAutoPiP() {
       cancelAutoPipRefresh();
       autoPipRegistered = false;
@@ -261,6 +350,9 @@
     function handleLeavePiP() {
       openedAutomatically = false;
       updateButton();
+      if (doc.visibilityState === 'visible' && watchedVideo) {
+        nudgeVideoRepaint(watchedVideo);
+      }
     }
 
     function handleVisibilityChange() {
@@ -273,14 +365,20 @@
         if (toggling) {
           exitPipOnReady = true;
         } else if (doc.pictureInPictureElement) {
-          void closeMiniPlayer({ preservePlayback: true });
+          scheduleExitOnReturn();
         }
         return;
       }
 
+      cancelPendingReturnExit();
+
       if (!isVideoPage(win.location.pathname)) return;
       if (doc.visibilityState !== 'hidden' || !settings.autoPipEnabled) return;
       if (doc.pictureInPictureElement) return;
+
+      // When Chrome's native automatic PiP permission is granted, let Chrome's
+      // MediaSession enterpictureinpicture lifecycle manage tab-switch PiP cleanly.
+      if (autoPipRegistered && autoPipPermissionState === 'granted') return;
 
       const video = getActiveVideo() || watchedVideo;
       if (!video || video.paused || video.ended || !canOpen(video)) return;
@@ -301,7 +399,7 @@
       if (toggling) {
         exitPipOnReady = true;
       } else if (doc.pictureInPictureElement) {
-        void closeMiniPlayer({ preservePlayback: true });
+        scheduleExitOnReturn();
       }
     }
 
@@ -347,6 +445,7 @@
     }
 
     function teardownWatchPage() {
+      cancelPendingReturnExit();
       miniButton.remove();
       disconnectObservers();
       detachVideoListeners();
@@ -494,11 +593,12 @@
       }
 
       if (shouldExitAfterOpen && doc.pictureInPictureElement) {
-        await closeMiniPlayer({ preservePlayback: true });
+        scheduleExitOnReturn();
       }
     }
 
     async function closeMiniPlayer({ preservePlayback = true } = {}) {
+      cancelPendingReturnExit();
       const pipVideo = doc.pictureInPictureElement;
       if (toggling || !pipVideo) return;
 
@@ -510,6 +610,9 @@
         openedAutomatically = false;
         if (wasPlaying && pipVideo.paused && !pipVideo.ended && typeof pipVideo.play === 'function') {
           await pipVideo.play().catch(() => {});
+        }
+        if (doc.visibilityState === 'visible') {
+          nudgeVideoRepaint(pipVideo);
         }
       } catch (error) {
         if (error?.name !== 'InvalidStateError') {
@@ -550,17 +653,7 @@
 
     async function getPlayerStatus() {
       const video = getActiveVideo() || watchedVideo;
-      let autoPipPermission = 'unsupported';
-      if (nav?.permissions && typeof nav.permissions.query === 'function') {
-        try {
-          const status = await nav.permissions.query({ name: 'automatic-picture-in-picture' });
-          if (status && typeof status.state === 'string') {
-            autoPipPermission = status.state;
-          }
-        } catch {
-          autoPipPermission = 'unsupported';
-        }
-      }
+      const autoPipPermission = await refreshAutoPipPermission();
 
       return {
         isVideoPage: isVideoPage(win.location.pathname),
@@ -628,10 +721,12 @@
       cleanBypassParam();
 
       settings = await Settings.loadSettings(chromeApi?.storage);
+      await refreshAutoPipPermission();
       syncButton();
     }
 
     function destroy() {
+      destroyed = true;
       teardownWatchPage();
       doc.documentElement?.removeAttribute?.('data-sp-hide-shorts');
       doc.removeEventListener('yt-navigate-start', handleNavigateStart);
